@@ -1,0 +1,24 @@
+# Dataset files (do not commit — download/generate locally)
+data/
+*.npy
+*.pkl
+KDDTrain+.txt
+KDDTest+.txt
+
+# Script outputs (generated when you run)
+output/
+output_fedua/
+output_variants/
+*.keras
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+desktop.ini
