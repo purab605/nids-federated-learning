@@ -23,76 +23,36 @@ Strategies
 5. FedAdam       - the server treats the average update as a gradient and
                    applies Adam to it (Reddi et al. 2021, "FedOpt").
 
-Everything is plain TensorFlow (no Flower). SELF-CONTAINED: the model is
-defined in this file and the data folder is found automatically (or passed
-with --data_dir), so it does not need the original project layout.
+Everything is plain TensorFlow (no Flower), so it runs the same anywhere.
+Model = the Phase 1 autoencoder (src/model.py).
 
-It needs three preprocessed files (from src/preprocess.py):
-    X_train_normal.npy, X_test.npy, y_test.npy
-Put them in a `data` folder next to this script, or pass --data_dir.
+Run from the project root, AFTER python src/preprocess.py:
 
-    python fedavg_variants.py
-    python fedavg_variants.py --data_dir "C:/path/to/network-ids-project/data"
-    python fedavg_variants.py --clients 5 --rounds 15 --local_epochs 3
-    python fedavg_variants.py --only FedAvg FedProx   # subset
+    python federated_plain/fedavg_variants.py
+    python federated_plain/fedavg_variants.py --clients 5 --rounds 15 --local_epochs 3
+    python federated_plain/fedavg_variants.py --only FedAvg FedProx   # subset
 """
 
 import argparse
 import json
 import os
+import sys
 import time
 
 import numpy as np
 
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, os.path.join(ROOT, "src"))
+
 import tensorflow as tf  # noqa: E402
-from tensorflow import keras  # noqa: E402
-from tensorflow.keras import layers  # noqa: E402
 from sklearn.metrics import (  # noqa: E402
     accuracy_score, precision_score, recall_score, f1_score,
     roc_auc_score, confusion_matrix,
 )
+from model import build_autoencoder  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT_DIR = os.path.join(HERE, "output_variants")
-NEEDED = ["X_train_normal.npy", "X_test.npy", "y_test.npy"]
-
-
-def build_autoencoder(input_dim, encoding_dims=(64, 32, 16)):
-    """Same architecture as Phase 1 (122->64->32->16->32->64->122)."""
-    inputs = keras.Input(shape=(input_dim,))
-    x = inputs
-    for dim in encoding_dims:
-        x = layers.Dense(dim, activation="relu")(x)
-        x = layers.Dropout(0.1)(x)
-    for dim in reversed(encoding_dims[:-1]):
-        x = layers.Dense(dim, activation="relu")(x)
-    outputs = layers.Dense(input_dim, activation="linear")(x)
-    model = keras.Model(inputs, outputs, name="ids_autoencoder")
-    model.compile(optimizer="adam", loss="mse")
-    return model
-
-
-def find_data_dir(user_path):
-    candidates = []
-    if user_path:
-        candidates.append(user_path)
-    candidates += [
-        os.path.join(os.getcwd(), "data"),
-        os.path.join(HERE, "data"),
-        os.path.join(HERE, "..", "data"),
-        os.path.join(HERE, "..", "..", "network-ids-project", "data"),
-    ]
-    for c in candidates:
-        if all(os.path.exists(os.path.join(c, f)) for f in NEEDED):
-            return os.path.abspath(c)
-    raise SystemExit(
-        "Could not find the preprocessed data files.\n"
-        f"Need {', '.join(NEEDED)} in one folder.\n"
-        "Put them in a 'data' folder next to this script, or pass --data_dir, e.g.\n"
-        '  python fedavg_variants.py --data_dir "C:/path/to/network-ids-project/data"\n'
-        "(these .npy files come from running src/preprocess.py).\n\nLooked in:\n"
-        + "\n".join(f"  - {os.path.abspath(c)}" for c in candidates)
-    )
+DATA_DIR = os.path.join(ROOT, "data")
+OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output_variants")
 
 # Strategy settings. server: how the server combines updates.
 # weighting: "size" = weight by #records, "equal" = plain mean.
@@ -244,8 +204,6 @@ def run_strategy(name, cfg, client_data, client_sizes, X_test, y_test,
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data_dir", default=None,
-                    help="folder with X_train_normal.npy, X_test.npy, y_test.npy")
     ap.add_argument("--clients", type=int, default=5)
     ap.add_argument("--rounds", type=int, default=15)
     ap.add_argument("--local_epochs", type=int, default=3)
@@ -257,11 +215,9 @@ def main():
 
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    data_dir = find_data_dir(args.data_dir)
-    print(f"Using data from: {data_dir}")
-    X_normal = np.load(os.path.join(data_dir, "X_train_normal.npy"))
-    X_test = np.load(os.path.join(data_dir, "X_test.npy"))
-    y_test = np.load(os.path.join(data_dir, "y_test.npy"))
+    X_normal = np.load(os.path.join(DATA_DIR, "X_train_normal.npy"))
+    X_test = np.load(os.path.join(DATA_DIR, "X_test.npy"))
+    y_test = np.load(os.path.join(DATA_DIR, "y_test.npy"))
     input_dim = X_normal.shape[1]
 
     rng = np.random.default_rng(args.seed)

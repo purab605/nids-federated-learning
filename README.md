@@ -1,99 +1,71 @@
-# Federated Network Intrusion Detection (NSL-KDD Autoencoder)
+# Plain Federated Learning — NSL-KDD Autoencoder IDS
 
-A privacy-preserving **network intrusion detection system (IDS)** built on an
-autoencoder anomaly detector, trained with **federated learning** so multiple
-simulated organizations can jointly train one model without sharing their raw
-traffic. Includes a comparison of several federated aggregation strategies
-(FedAvg, FedProx, FedAvgM, FedAdam) and an implementation of a loss-aware
-aggregation method (**FedUA**) adapted from recent research.
+One self-contained script that trains the Phase 1 autoencoder across several
+simulated clients using plain federated learning. Nothing extra: no FedProx,
+no quality weighting, no poisoning filter, no differential privacy, no
+encryption. Just: split data across clients, train locally, average the
+weights each round.
 
-> Academic / learning project. All traffic comes from the NSL-KDD benchmark,
-> so multiple "organizations" are *simulated* from one dataset rather than
-> being genuinely separate networks.
+## Requirements
 
-## How it works
+Same as Phase 1, plus nothing new:
 
-1. An **autoencoder** is trained only on *normal* network traffic. It learns to
-   reconstruct normal patterns; attack traffic reconstructs poorly, and that
-   high **reconstruction error** is the anomaly signal.
-2. In the **federated** setup, the normal traffic is split across N clients.
-   Each client trains locally and shares only model **weights** — never raw
-   data. The server averages the weights into a global model each round.
-3. Several aggregation strategies are compared to see which handles
-   heterogeneous (non-identical) clients best.
-
-## Repository contents
-
-| File | What it does |
-|------|--------------|
-| `preprocess.py` | Turns the raw NSL-KDD text files into the `.npy` arrays the scripts use (also saves per-row service labels for the service split). |
-| `federated_plain.py` | Plain federated learning (FedAvg) — the baseline. |
-| `fedavg_variants.py` | Compares 5 aggregation strategies: FedAvg, FedAvg-Equal, FedProx, FedAvgM, FedAdam. |
-| `fedua_paper.py` | FedUA (loss-aware aggregation, adapted from Wang et al., IEEE TMC 2026) vs FedAvg vs FedProx, with IID / non-IID / **service** (bank-vs-school) client splits. |
-
-All scripts are self-contained (the model is defined inline) and take a
-`--data_dir` argument pointing at the folder with the `.npy` files.
-
-## Setup
-
-```bash
-pip install -r requirements.txt
+```
+pip install tensorflow scikit-learn numpy matplotlib
 ```
 
-Download the NSL-KDD raw files `KDDTrain+.txt` and `KDDTest+.txt`
-(e.g. from https://github.com/jmnwong/NSL-KDD-Dataset) and put them in a
-`data/` folder, then generate the preprocessed arrays:
+(No Flower needed — this is written in plain TensorFlow so it runs the same
+everywhere.)
 
-```bash
-python preprocess.py --data_dir ./data
-```
+## Steps to run
 
-## Running
+1. Make sure Phase 1 preprocessing has been run, so these files exist in `data/`:
+   `X_train_normal.npy`, `X_test.npy`, `y_test.npy`
+   (if not: `python src/preprocess.py` from the project root first)
 
-```bash
-# Baseline plain federated learning (FedAvg)
-python federated_plain.py --data_dir ./data
+2. From the project root, run:
+   ```
+   python federated_plain/federated_plain.py
+   ```
 
-# Compare the FedAvg family on one graph
-python fedavg_variants.py --data_dir ./data
+3. Optional settings:
+   ```
+   python federated_plain/federated_plain.py --clients 5 --rounds 20 --local_epochs 3
+   ```
+   | flag | default | meaning |
+   |------|---------|---------|
+   | `--clients` | 5 | number of simulated clients |
+   | `--rounds` | 20 | federated communication rounds |
+   | `--local_epochs` | 3 | local training epochs per client per round |
+   | `--batch_size` | 128 | local batch size |
+   | `--seed` | 42 | reproducibility |
 
-# FedUA vs FedAvg / FedProx, with a realistic "bank vs school" client split
-python fedua_paper.py --data_dir ./data --partition service
-```
+## What it prints
 
-Each script prints per-round metrics and saves a results graph + a metrics
-JSON into its own `output*/` folder.
+A line per round (accuracy, precision, recall, F1, ROC-AUC on KDDTest+),
+then a final summary block with the confusion matrix and the model's
+parameter count.
 
-## Heterogeneity (client splits)
+## What it saves (into `federated_plain/output/`)
 
-`fedua_paper.py` supports three ways of splitting data across clients:
+- `metrics.json` — full config, parameter count, final metrics, per-round history
+- `global_model.keras` — the trained global model
+- `convergence.png` — a plot of the metrics across rounds
 
-- `--partition iid` — even random split (clients look alike).
-- `--partition non_iid` — unequal **amounts** of data per client.
-- `--partition service` — each client gets a signature traffic type
-  (web / mail / remote-legacy / DNS-infra / other), simulating different kinds
-  of organizations (a "bank" vs a "school"). This is the most realistic
-  heterogeneity and where aggregation strategies differ most.
+## How it works (one paragraph)
 
-## Example results
+The normal-traffic training records are split evenly at random across the
+clients. Each round, every client starts from the current global model,
+trains on its own local data for a few epochs, and sends back only its
+updated weights — never any raw data. The server averages those weights
+(weighted by each client's number of records) to form the next global model.
+The anomaly threshold is set from each client's own 95th-percentile
+reconstruction error, averaged — again, only a single number per client is
+shared, never data.
 
-FedUA vs FedAvg vs FedProx under the realistic **service (bank-vs-school)**
-split:
+## Reference numbers from a test run
 
-![Service split comparison](images/fedua_comparison_service.png)
-
-And under the **non-IID (unequal data amounts)** split:
-
-![Non-IID comparison](images/fedua_comparison_noniid.png)
-
-Metrics are reported on the full `KDDTest+` set: accuracy, precision, recall,
-F1, and ROC-AUC. (Exact numbers vary slightly by machine/TensorFlow version
-due to floating-point nondeterminism.)
-
-## Notes & limitations
-
-- NSL-KDD derives from 1998 simulated traffic; it is a standard benchmark but
-  not representative of modern networks.
-- The federated setup is a single-process *simulation* — clients are separate
-  arrays, not separate machines.
-- This is a research/learning project, not a production IDS.
+5 clients, 20 rounds, 3 local epochs, seed 42, on CPU (~2-3 min):
+accuracy ~0.86, precision ~0.93, recall ~0.82, F1 ~0.87, ROC-AUC ~0.95,
+21,066 parameters. These move a little round to round and with the seed —
+treat them as a ballpark, not exact targets.
